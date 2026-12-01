@@ -1,6 +1,6 @@
 {
   "repository": "Corona-Studio/SkiaSharp.Native",
-  "tag": "skiasharp-4.155.0-r1",
-  "skiaSharpVersion": "4.155.0",
-  "skiaCommit": "c2d78902a56e24827a7273a4ed3461ce18780680"
+  "tag": "skiasharp-4.157.0-r1",
+  "skiaSharpVersion": "4.157.0",
+  "skiaCommit": "51cb594d773b5383a45065ea3c8cbec398ad2c36"
 }
