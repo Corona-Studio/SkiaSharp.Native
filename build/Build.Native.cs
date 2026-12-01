@@ -213,11 +213,129 @@ partial class Build
         if (TargetOs == "osx")
             lines.Add("min_macos_version=\"12.0\"");
 
-        var llvmDirectory = @"C:\Program Files\LLVM";
-        if (TargetOs == "win" && Directory.Exists(llvmDirectory))
-            lines.Add($"clang_win=\"{llvmDirectory.Replace("\\", "/")}\"");
+        if (TargetOs == "win")
+        {
+            var llvmDirectory = ResolveWindowsLlvmDirectory();
+            if (!string.IsNullOrEmpty(llvmDirectory))
+                lines.Add($"clang_win=\"{llvmDirectory.Replace("\\", "/")}\"");
+        }
 
         return string.Join(Environment.NewLine, lines) + Environment.NewLine;
+    }
+
+    string ResolveWindowsLlvmDirectory()
+    {
+        var llvmHome = Environment.GetEnvironmentVariable("LLVM_HOME");
+        if (!string.IsNullOrWhiteSpace(llvmHome))
+        {
+            var explicitVersion = TryGetWindowsLlvmVersion(llvmHome);
+            Assert.NotNull(explicitVersion, $"LLVM_HOME does not contain a complete Clang toolchain: {llvmHome}");
+            Log.Information("Using Windows LLVM {Version} from LLVM_HOME at {Directory}", explicitVersion, llvmHome);
+            return llvmHome;
+        }
+
+        var candidates = new List<string>();
+        var vcDirectory = FindWindowsVisualStudioVcDirectory();
+        if (!string.IsNullOrEmpty(vcDirectory))
+        {
+            if (TargetArch == "arm64")
+                candidates.Add(Path.Combine(vcDirectory, "Tools", "Llvm", "ARM64"));
+            else
+                candidates.Add(Path.Combine(vcDirectory, "Tools", "Llvm", "x64"));
+        }
+
+        candidates.Add(@"C:\Program Files\LLVM");
+
+        if (!string.IsNullOrEmpty(vcDirectory) && TargetArch == "arm64")
+            candidates.Add(Path.Combine(vcDirectory, "Tools", "Llvm", "x64"));
+
+        string selectedDirectory = null;
+        Version selectedVersion = null;
+        foreach (var candidate in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var version = TryGetWindowsLlvmVersion(candidate);
+            if (version == null)
+                continue;
+            if (selectedVersion == null || version > selectedVersion)
+            {
+                selectedDirectory = candidate;
+                selectedVersion = version;
+            }
+        }
+
+        if (selectedDirectory != null)
+            Log.Information("Using Windows LLVM {Version} at {Directory}", selectedVersion, selectedDirectory);
+
+        return selectedDirectory;
+    }
+
+    static string FindWindowsVisualStudioVcDirectory()
+    {
+        var roots = new[]
+        {
+            @"C:\Program Files\Microsoft Visual Studio",
+            @"C:\Program Files (x86)\Microsoft Visual Studio"
+        };
+        foreach (var root in roots)
+        foreach (var release in new[] { "2022", "2019", "2017" })
+        foreach (var edition in new[] { "Enterprise", "Professional", "Community", "BuildTools", "Preview" })
+        {
+            var vc = Path.Combine(root, release, edition, "VC");
+            if (Directory.Exists(vc))
+                return vc;
+        }
+
+        var programFilesX86 = Environment.GetEnvironmentVariable("ProgramFiles(x86)");
+        if (string.IsNullOrEmpty(programFilesX86))
+            return null;
+
+        var vswhere = Path.Combine(programFilesX86, "Microsoft Visual Studio", "Installer", "vswhere.exe");
+        if (!File.Exists(vswhere))
+            return null;
+
+        var process = ProcessTasks.StartProcess(
+            vswhere,
+            "-prerelease -legacy -products * -sort -utf8 -property installationPath",
+            logOutput: false,
+            logInvocation: false);
+        process.AssertZeroExitCode();
+        var installation = process.Output
+            .Select(x => x.Text.Trim())
+            .FirstOrDefault(x => !string.IsNullOrEmpty(x));
+        if (string.IsNullOrEmpty(installation))
+            return null;
+
+        var vcDirectory = Path.Combine(installation, "VC");
+        return Directory.Exists(vcDirectory) ? vcDirectory : null;
+    }
+
+    static Version TryGetWindowsLlvmVersion(string directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
+            return null;
+        if (!File.Exists(Path.Combine(directory, "bin", "clang-cl.exe")) ||
+            !File.Exists(Path.Combine(directory, "bin", "lld-link.exe")))
+            return null;
+
+        var clangLib = Path.Combine(directory, "lib", "clang");
+        if (!Directory.Exists(clangLib))
+            return null;
+
+        Version highest = null;
+        foreach (var entry in Directory.EnumerateDirectories(clangLib))
+        {
+            var parsed = TryParseLlvmVersion(Path.GetFileName(entry));
+            if (parsed != null && (highest == null || parsed > highest))
+                highest = parsed;
+        }
+        return highest;
+    }
+
+    static Version TryParseLlvmVersion(string text)
+    {
+        if (int.TryParse(text, out var major))
+            return new Version(major, 0);
+        return Version.TryParse(text, out var version) ? version : null;
     }
 
     void CopyStaticLibraries()
