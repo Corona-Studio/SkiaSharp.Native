@@ -218,6 +218,10 @@ partial class Build
             var llvmDirectory = ResolveWindowsLlvmDirectory();
             if (!string.IsNullOrEmpty(llvmDirectory))
                 lines.Add($"clang_win=\"{llvmDirectory.Replace("\\", "/")}\"");
+
+            var winSdkVersion = ResolveWindowsSdkVersion();
+            if (!string.IsNullOrEmpty(winSdkVersion))
+                lines.Add($"win_sdk_version=\"{winSdkVersion}\"");
         }
 
         return string.Join(Environment.NewLine, lines) + Environment.NewLine;
@@ -336,6 +340,47 @@ partial class Build
         if (int.TryParse(text, out var major))
             return new Version(major, 0);
         return Version.TryParse(text, out var version) ? version : null;
+    }
+
+    static string ResolveWindowsSdkVersion()
+    {
+        var explicitVersion = Environment.GetEnvironmentVariable("WINDOWS_SDK_VERSION");
+        if (!string.IsNullOrWhiteSpace(explicitVersion))
+        {
+            Log.Information("Using Windows SDK {Version} from WINDOWS_SDK_VERSION", explicitVersion);
+            return explicitVersion.Trim();
+        }
+
+        const string sdkRoot = @"C:\Program Files (x86)\Windows Kits\10";
+        var includeRoot = Path.Combine(sdkRoot, "Include");
+        if (!Directory.Exists(includeRoot))
+            return null;
+
+        // Skia's BUILDCONFIG.gn defaults to lowest_version_dir.py (>= 10.0.22621.0),
+        // which picks 10.0.22621.0 on windows-11-arm where UCRT corecrt_math.h defines
+        // NAN via -(float)(INFINITY * 0.0F) and fails Clang C++20 constexpr in HarfBuzz.
+        // Prefer the newest complete installed Windows SDK (e.g. 10.0.26100.0+).
+        string selectedName = null;
+        Version selectedVersion = null;
+        foreach (var entry in Directory.EnumerateDirectories(includeRoot))
+        {
+            var name = Path.GetFileName(entry);
+            if (!Version.TryParse(name, out var version))
+                continue;
+            if (!File.Exists(Path.Combine(entry, "ucrt", "corecrt_math.h")) ||
+                !Directory.Exists(Path.Combine(sdkRoot, "Lib", name, "um")))
+                continue;
+            if (selectedVersion == null || version > selectedVersion)
+            {
+                selectedName = name;
+                selectedVersion = version;
+            }
+        }
+
+        if (selectedName != null)
+            Log.Information("Using Windows SDK {Version} from {Directory}", selectedName, sdkRoot);
+
+        return selectedName;
     }
 
     void CopyStaticLibraries()
