@@ -22,7 +22,7 @@ jobs:
           - { rid: win-x64, os: win, arch: x64, runner: windows-2025 }
           - { rid: win-arm64, os: win, arch: arm64, runner: windows-11-arm }
           - { rid: osx-x64, os: osx, arch: x64, runner: macos-15-intel }
-          - { rid: osx-arm64, os: osx, arch: arm64, runner: macos-latest }
+          - { rid: osx-arm64, os: osx, arch: arm64, runner: macos-15-intel }
           - { rid: linux-x64, os: linux, arch: x64, runner: ubuntu-24.04 }
           - { rid: linux-arm64, os: linux, arch: arm64, runner: ubuntu-24.04-arm }
     env:
@@ -39,7 +39,6 @@ jobs:
         uses: actions/setup-python@v7.1.0
         with:
           python-version: '3.11'
-          architecture: ${{ matrix.arch }}
 
       # Skia's generated Ninja toolchain invokes `python3`. setup-python exposes
       # python.exe on Windows, so provide the equivalent name beside it.
@@ -64,6 +63,16 @@ jobs:
         run: >-
           dotnet run --project build/_build.csproj --
           BuildNativeLibraries --target-os ${{ matrix.os }} --target-arch ${{ matrix.arch }}
+
+      - name: Verify macOS static archive architecture
+        if: matrix.os == 'osx'
+        run: |
+          expected="${{ matrix.arch == 'arm64' && 'arm64' || 'x86_64' }}"
+          for archive in artifacts/native/${{ matrix.rid }}/libSkiaSharp.a artifacts/native/${{ matrix.rid }}/libHarfBuzzSharp.a; do
+            actual=$(lipo -archs "$archive")
+            echo "$archive: $actual"
+            test "$actual" = "$expected"
+          done
 
       - name: Package complete native library set
         run: python build/package.py ${{ matrix.rid }}
