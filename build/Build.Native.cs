@@ -77,11 +77,8 @@ partial class Build
         var hostArch = DetectArch();
         Assert.True(hostOs == TargetOs,
             $"NativeAOT cannot cross-compile operating systems. {RuntimeIdentifier} requires a {TargetOs} runner, current host is {hostOs}-{hostArch}.");
-        var supportsMacOsCrossCompilation = TargetOs == "osx" &&
-                                            TargetArch is "x64" or "arm64" &&
-                                            hostArch is "x64" or "arm64";
-        Assert.True(hostArch == TargetArch || supportsMacOsCrossCompilation,
-            $"The static Skia libraries must be built on a native {TargetArch} runner (or macOS Xcode universal toolchain), current host is {hostOs}-{hostArch}.");
+        Assert.True(hostArch == TargetArch,
+            $"The static Skia libraries must be built on a native {TargetArch} runner, current host is {hostOs}-{hostArch}.");
         Assert.True(TargetOs is "win" or "osx" or "linux", $"Unsupported target OS: {TargetOs}");
         Assert.True(TargetArch is "x64" or "arm64", $"Unsupported target architecture: {TargetArch}");
     }
